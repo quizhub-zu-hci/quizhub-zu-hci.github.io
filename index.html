@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuizHub prototype</title>
+<meta name="claude:search" content="A clickable student prototype of an online quiz system with sample data. A student can take a timed quiz and review the answers; an instructor can create a quiz and see class results. No real accounts or server.">
+<style>
+  :root { --blue:#1f4e9a; --bg:#f4f6fb; --line:#c9d1e3; --ok:#14612f; --bad:#97201f; --warn:#7a4b00; --soft:#e8efff; }
+  * { box-sizing: border-box; }
+  html { font-size:16px; } html.big { font-size:20px; }
+  body { margin:0; font:1rem/1.5 Arial, sans-serif; background:var(--bg); color:#141a26; }
+  .skip { position:absolute; left:-999px; } .skip:focus { left:8px; top:8px; background:#fff; padding:8px; z-index:2; }
+  header { background:var(--blue); color:#fff; padding:10px 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+  header b { font-size:1.25rem; }
+  header nav { display:flex; flex-wrap:wrap; gap:6px; }
+  main { max-width:780px; margin:0 auto; padding:16px; }
+  h1 { font-size:1.5rem; margin:8px 0 12px; } h2 { font-size:1.2rem; margin:18px 0 8px; }
+  button, input, select, textarea { font:inherit; }
+  button { min-height:44px; padding:8px 16px; border-radius:8px; border:2px solid var(--blue); background:#fff; color:var(--blue); cursor:pointer; }
+  button.primary { background:var(--blue); color:#fff; }
+  header button { border-color:#fff; }
+  header button[aria-current="page"] { background:#ffd66b; border-color:#ffd66b; color:#141a26; font-weight:bold; text-decoration:underline; }
+  button:disabled { opacity:.4; cursor:not-allowed; border-style:dashed; }
+  .marked { outline:5px solid #d6006c !important; outline-offset:3px; }
+  :focus-visible { outline:3px solid #ffb000; outline-offset:2px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+  .muted { color:#48516a; }
+  .option { display:block; border:2px solid var(--line); border-radius:8px; padding:12px; margin:8px 0; cursor:pointer; }
+  .option:has(input:checked) { border-color:var(--blue); background:var(--soft); }
+  .nums { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  .nums button { min-width:52px; padding:6px; }
+  .nums button.done { background:var(--soft); }
+  .nums button[aria-current="true"] { background:var(--blue); color:#fff; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .bar { height:10px; background:#dde3f0; border-radius:5px; overflow:hidden; } .bar i { display:block; height:100%; background:var(--blue); }
+  label.field { display:block; margin-bottom:10px; }
+  input[type=text], input[type=number], input[type=datetime-local], select, textarea { display:block; width:100%; padding:10px; border:2px solid var(--line); border-radius:8px; background:#fff; }
+  .tablewrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; } th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px, 1fr)); gap:10px; }
+  .stats .card { margin:0; } .stats b { display:block; font-size:1.6rem; }
+  dialog { border:2px solid var(--line); border-radius:12px; max-width:380px; }
+  dialog::backdrop { background:rgba(10,20,40,.55); }
+</style>
+</head>
+<body>
+<a class="skip" href="#app">Skip to content</a>
+<header>
+  <b>QuizHub <small>prototype, sample data</small></b>
+  <nav aria-label="Main" id="nav"></nav>
+</header>
+<main id="app" tabindex="-1"></main>
+<dialog id="dlg" aria-labelledby="dlgText">
+  <p id="dlgText"></p>
+  <div class="row"><button id="dlgNo">Go back</button><button id="dlgYes" class="primary">Confirm</button></div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const demo = new URLSearchParams(location.search).has('demo');
+
+const mc = (topic, q, options, answer, why) => ({ type: 'mc', topic, q, options, answer, why });
+const tf = (topic, q, answer, why) => ({ type: 'tf', topic, q, options: ['True', 'False'], answer, why });
+const sa = (topic, q, why) => ({ type: 'sa', topic, q, why });
+
+const seed = {
+  user: null, big: false, drafts: {}, attempts: [], extra: [],
+  quizzes: [
+    { id: 'q1', title: 'Quiz 1: User-Centered Design', course: 'Human Computer Interaction', start: '2027-01-05T10:00', minutes: 10, tries: 1, questions: [
+      mc('Memory', 'Which is easier for users?', ['Recall', 'Recognition', 'Memorizing codes'], 1, 'Seeing options is easier than remembering them.'),
+      mc('Design process', 'What do you study first in user-centered design?', ['The interface', 'The database', 'The users'], 2, 'The design starts with the users and their tasks.'),
+      tf('Accessibility', 'Color alone is enough to show that an answer is wrong.', 1, 'Some users cannot see the color difference, so add words or icons.'),
+      sa('Mental models', 'In one sentence, what is a mental model?', 'It is what the user believes about how a system works.')
+    ] },
+    { id: 'q2', title: 'Quiz 2: Perception', course: 'Human Computer Interaction', start: '2027-01-12T10:00', minutes: 5, tries: 2, questions: [
+      tf('Perception', 'High contrast makes text easier to read.', 0, 'Contrast separates text from the background.'),
+      mc('Attention', 'What should stand out during a quiz?', ['Advertisements', 'The time left', 'The university history'], 1, 'The timer is needed to finish on time.')
+    ] }
+  ],
+  classmates: [
+    { name: 'Student A', marks: [1, 1, 1, 1] },
+    { name: 'Student B', marks: [1, 0, 1, 0] },
+    { name: 'Student C', marks: [0, 1, 0, 1] },
+    { name: 'Student D', marks: [1, 0, 0, 0] }
+  ]
+};
+
+let db = structuredClone(seed);
+if (!demo) { try { db = JSON.parse(localStorage.getItem('quizhub2')) || db; } catch {} }
+if (demo) {
+  db.user = { id: '202400000', role: 'student' };
+  db.drafts.q1 = { answers: { 0: 1, 1: 2 }, flags: [1], now: 1, end: Date.now() + 8 * 60000 };
+  db.attempts = [{ quizId: 'q1', answers: { 0: 1, 1: 0, 2: 1, 3: 'How the user thinks the system works' }, marks: [1, 0, 1, null] }];
+}
+function save() { if (demo) return true; try { localStorage.setItem('quizhub2', JSON.stringify(db)); return true; } catch { return false; } }
+
+let timer = null;
+const quiz = id => db.quizzes.find(z => z.id === id);
+const go = path => { location.hash = '#/' + path; };
+const when = s => s ? s.replace('T', ' at ') : 'Now';
+const score = a => a.marks.filter(m => m === 1).length;
+const pending = a => a.marks.filter(m => m === null).length;
+const used = id => db.attempts.filter(a => a.quizId === id).length;
+
+function ask(text, yesLabel, onYes) {
+  $('dlgText').textContent = text;
+  $('dlgYes').textContent = yesLabel;
+  $('dlgNo').onclick = () => $('dlg').close();
+  $('dlgYes').onclick = () => { $('dlg').close(); onYes(); };
+  $('dlg').showModal();
+}
+
+function nav(page) {
+  const u = db.user;
+  const taking = page === 's-quiz' || page === 's-review';
+  const links = !u || taking ? [] : u.role === 'student'
+    ? [['My quizzes', 's-home'], ['My results', 's-history']]
+    : [['My quizzes', 't-home'], ['Create quiz', 't-create']];
+  $('nav').innerHTML = links.map(([t, p]) => `<button data-go="${p}"${p === page ? ' aria-current="page"' : ''}>${t}</button>`).join('')
+    + `<button id="size" aria-pressed="${db.big}">Larger text</button>` + (u && !taking ? '<button id="out">Log out</button>' : '');
+  $('size').onclick = () => { db.big = !db.big; save(); render(); };
+  if ($('out')) $('out').onclick = () => { db.user = null; save(); go('login'); };
+}
+
+const screens = {
+  login() {
+    return `<h1>Log in</h1>
+      <form class="card" id="login">
+        <label class="field">University ID<input type="text" name="id" inputmode="numeric" required placeholder="For example 202400000"></label>
+        <label class="field">I am a<select name="role"><option value="student">Student</option><option value="teacher">Instructor</option></select></label>
+        <button class="primary">Continue</button>
+        <p class="muted">Demo only: no password is needed.</p>
+      </form>`;
+  },
+  's-home'() {
+    return '<h1>Upcoming quizzes</h1>' + db.quizzes.map(z => {
+      const left = z.tries - used(z.id);
+      return `<div class="card row"><div><b>${esc(z.title)}</b>
+        <div class="muted">${esc(z.course)}<br>📅 ${esc(when(z.start))} · ${z.minutes} min · ${z.questions.length} questions</div></div>
+        ${left > 0 ? `<button class="primary" data-go="${db.drafts[z.id] ? 's-quiz' : 's-intro'}/${z.id}">${db.drafts[z.id] ? 'Continue' : 'Open'}</button>` : '<span class="ok">✓ Submitted</span>'}</div>`;
+    }).join('');
+  },
+  's-intro'(id) {
+    const z = quiz(id);
+    return `<h1>${esc(z.title)}</h1><div class="card">
+      <ul><li>${z.questions.length} questions</li><li>${z.minutes} minutes</li><li>Attempts left: ${z.tries - used(id)}</li>
+      <li>Answers are saved automatically</li><li>You can go back and change answers before you submit</li></ul>
+      <div class="row"><button data-go="s-home">Back</button><button class="primary" id="begin">Start quiz</button></div></div>`;
+  },
+  's-quiz'(id) {
+    const z = quiz(id), d = db.drafts[id], n = d.now, q = z.questions[n];
+    const count = Object.values(d.answers).filter(v => v !== '').length;
+    const input = q.type === 'sa'
+      ? `<label class="field">Your answer<textarea id="text" rows="3">${esc(d.answers[n])}</textarea></label>`
+      : q.options.map((o, k) => `<label class="option"><input type="radio" name="o" value="${k}" ${d.answers[n] === k ? 'checked' : ''}> ${esc(o)}</label>`).join('');
+    return `<div class="card"><div class="row"><b id="time" role="timer"></b><span id="count">Answered ${count} of ${z.questions.length}</span></div>
+        <div class="bar" aria-hidden="true"><i id="progress" style="width:${100 * count / z.questions.length}%"></i></div></div>
+      <div class="card"><h2>Question ${n + 1} of ${z.questions.length}</h2><p>${esc(q.q)}</p>${input}
+        <div class="row"><button id="flag" aria-pressed="${d.flags.includes(n)}">${d.flags.includes(n) ? '⚑ Marked for review' : '⚐ Mark for review'}</button>
+        <span class="muted" id="status" aria-live="polite">Answers are saved automatically</span></div></div>
+      <div class="nums" aria-label="Questions">${z.questions.map((_, k) => `<button data-n="${k}" aria-current="${k === n}" class="${(d.answers[k] ?? '') !== '' ? 'done' : ''}">${k + 1}${(d.answers[k] ?? '') !== '' ? ' ✓' : ''}${d.flags.includes(k) ? ' ⚑' : ''}</button>`).join('')}</div>
+      <div class="row"><button data-n="${n - 1}" ${n ? '' : 'disabled'}>Previous</button>
+        ${n < z.questions.length - 1 ? `<button data-n="${n + 1}" class="primary">Next</button>` : ''}
+        <button data-go="s-review/${id}">Review and submit</button></div>`;
+  },
+  's-review'(id) {
+    const z = quiz(id), d = db.drafts[id];
+    return `<h1>Check before you submit</h1><div class="card"><b id="time" role="timer"></b></div>
+      <div class="card tablewrap"><table><tr><th>Question</th><th>Status</th><th></th></tr>${z.questions.map((_, k) => `<tr><td>${k + 1}</td>
+        <td>${(d.answers[k] ?? '') !== '' ? '<span class="ok">✓ Answered</span>' : '<span class="bad">✗ Not answered</span>'}${d.flags.includes(k) ? ' <span class="warn">⚑ Review</span>' : ''}</td>
+        <td><button data-jump="${k}">Open</button></td></tr>`).join('')}</table></div>
+      <div class="row"><button data-go="s-quiz/${id}">Back to quiz</button><button class="primary" id="send">Submit quiz</button></div>`;
+  },
+  's-result'(i) {
+    const a = db.attempts[i], z = quiz(a.quizId);
+    return `<div class="card" role="status"><h1>✓ Quiz submitted</h1><p>Your mark: <b>${score(a)} / ${z.questions.length}</b>${pending(a) ? ` <span class="warn">(${pending(a)} answer waiting for the instructor)</span>` : ''}</p></div>`
+      + z.questions.map((q, k) => {
+        const mine = q.type === 'sa' ? a.answers[k] : q.options[a.answers[k]];
+        const state = a.marks[k] === null ? '<span class="warn">⏳ Waiting for marking</span>' : a.marks[k] ? '<span class="ok">✓ Correct</span>' : '<span class="bad">✗ Wrong</span>';
+        return `<div class="card"><b>${k + 1}. ${esc(q.q)}</b><div>${state}</div><div>Your answer: ${esc(mine || 'No answer')}</div>
+          ${a.marks[k] === 0 && q.options ? `<div>Correct answer: ${esc(q.options?.[q.answer])}</div>` : ''}<div class="muted">${esc(q.why)}</div></div>`;
+      }).join('') + '<button class="primary" data-go="s-home">Back to quizzes</button>';
+  },
+  's-history'() {
+    return '<h1>My results</h1>' + (db.attempts.length ? `<div class="card tablewrap"><table><tr><th>Quiz</th><th>Mark</th><th></th></tr>${db.attempts.map((a, i) => `<tr><td>${esc(quiz(a.quizId).title)}</td><td>${score(a)} / ${a.marks.length}${pending(a) ? ' ⏳' : ''}</td><td><button data-go="s-result/${i}">Review</button></td></tr>`).join('')}</table></div>` : '<p class="card">No results yet. Open a quiz from "My quizzes".</p>');
+  },
+  't-home'() {
+    return '<div class="row"><h1>My quizzes</h1><button class="primary" data-go="t-create">+ Create quiz</button></div>' + db.quizzes.map(z => `<div class="card row">
+      <div><b>${esc(z.title)}</b><div class="muted">${esc(z.course)}<br>📅 ${esc(when(z.start))} · ${z.minutes} min · ${z.tries} attempt(s)</div></div>
+      <div class="row"><button data-copy="${z.id}">Copy</button><button class="primary" data-go="t-results/${z.id}">Results</button></div></div>`).join('');
+  },
+  't-create'(from) {
+    const z = from ? quiz(from) : null;
+    return `<h1>${z ? 'Copy quiz' : 'Create a quiz'}</h1><form id="new">
+      <div class="card"><label class="field">Quiz title<input type="text" name="title" required value="${z ? esc(z.title) + ' (copy)' : ''}"></label>
+        <label class="field">Course (only its students can open the quiz)<select name="course"><option>Human Computer Interaction</option><option>Database Systems</option></select></label>
+        <label class="field">Start date and time<input type="datetime-local" name="start" required></label>
+        <label class="field">Duration in minutes<input type="number" name="minutes" min="1" max="180" value="${z?.minutes ?? 10}" required></label>
+        <label class="field">Number of attempts<input type="number" name="tries" min="1" max="5" value="${z?.tries ?? 1}" required></label></div>
+      <div id="questions"></div>
+      <div class="row"><button type="button" id="add">+ Add question</button><button class="primary">Publish quiz</button></div></form>`;
+  },
+  't-results'(id) {
+    const z = quiz(id);
+    const mine = db.attempts.filter(a => a.quizId === id).map(a => ({ name: db.user.id === '' ? 'You' : 'Demo student', marks: a.marks }));
+    const rows = (id === 'q1' ? db.classmates : []).concat(mine).map(s => {
+      const pct = Math.round(100 * s.marks.filter(m => m === 1).length / z.questions.length);
+      const topics = v => z.questions.filter((_, k) => s.marks[k] === v).map(q => q.topic).join(', ') || '-';
+      return { name: s.name, pct, strong: topics(1), weak: topics(0) };
+    }).sort((a, b) => b.pct - a.pct);
+    if (!rows.length) return `<h1>${esc(z.title)}</h1><p class="card">No student has submitted this quiz yet.</p><button data-go="t-home">Back</button>`;
+    const avg = Math.round(rows.reduce((s, r) => s + r.pct, 0) / rows.length);
+    const pass = Math.round(100 * rows.filter(r => r.pct >= 50).length / rows.length);
+    const all = (id === 'q1' ? db.classmates : []).concat(mine);
+    const missed = z.questions.map((q, k) => ({ q: q.q, n: all.filter(s => s.marks[k] === 0).length })).sort((a, b) => b.n - a.n);
+    const toMark = db.attempts.flatMap((a, i) => a.quizId === id ? a.marks.map((m, k) => m === null ? { i, k, text: a.answers[k], q: z.questions[k].q } : null).filter(Boolean) : []);
+    return `<h1>Results: ${esc(z.title)}</h1>
+      <div class="stats"><div class="card">Average<b>${avg}%</b></div><div class="card">Highest<b>${rows[0].pct}%</b></div><div class="card">Lowest<b>${rows.at(-1).pct}%</b></div><div class="card">Passed<b>${pass}%</b></div><div class="card">Failed<b>${100 - pass}%</b></div></div>
+      ${toMark.length ? '<h2>Short answers to mark</h2>' + toMark.map(t => `<div class="card"><b>${esc(t.q)}</b><p>${esc(t.text || 'No answer')}</p><button data-mark="${t.i},${t.k},1">✓ Correct</button> <button data-mark="${t.i},${t.k},0">✗ Wrong</button></div>`).join('') : ''}
+      <h2>Most-missed questions</h2><div class="card">${missed.map(m => `<p>${esc(m.q)} <b>(${m.n} wrong)</b></p><div class="bar" aria-hidden="true"><i style="width:${100 * m.n / all.length}%"></i></div>`).join('')}</div>
+      <h2>Students by rank</h2><div class="card tablewrap"><table><tr><th>#</th><th>Student</th><th>Mark</th><th>Strong topics</th><th>Weak topics</th><th>Problem?</th></tr>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${r.pct}%</td><td>${esc(r.strong)}</td><td>${esc(r.weak)}</td>
+        <td>${db.extra.includes(id + r.name) ? '<span class="ok">✓ Given</span>' : `<button data-extra="${esc(id + r.name)}">New attempt</button>`}</td></tr>`).join('')}</table></div>
+      <div class="row"><button data-go="t-home">Back</button><button class="primary" id="csv">Export marks (CSV)</button></div>
+      <label class="field" id="csvBox" hidden>Marks as CSV (copy into a spreadsheet if no file was downloaded)<textarea id="csvText" rows="6" readonly></textarea></label>`;
+  }
+};
+
+function finish(id, timedOut) {
+  const z = quiz(id), d = db.drafts[id];
+  const marks = z.questions.map((q, k) => q.type === 'sa' ? ((d.answers[k] ?? '').trim() ? null : 0) : d.answers[k] === q.answer ? 1 : 0);
+  db.attempts.push({ quizId: id, answers: d.answers, marks });
+  delete db.drafts[id];
+  save();
+  if ($('dlg').open) $('dlg').close();
+  go('s-result/' + (db.attempts.length - 1));
+  if (timedOut) setTimeout(() => ask('Time is over. Your saved answers were submitted.', 'OK', () => {}), 100);
+}
+
+function startTimer(id) {
+  const tick = () => {
+    const d = db.drafts[id];
+    if (!d) return;
+    const left = Math.max(0, Math.round((d.end - Date.now()) / 1000));
+    if (!left) return finish(id, true);
+    const el = $('time');
+    el.textContent = `⏱ Time left: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}${left <= 60 ? ' - less than 1 minute' : ''}`;
+    el.className = left <= 60 ? 'bad' : '';
+  };
+  tick();
+  if (db.drafts[id]) timer = setInterval(tick, 1000);
+}
+
+function questionForm(q = { type: 'mc', q: '', options: ['', '', ''], answer: 0 }) {
+  const box = document.createElement('fieldset');
+  box.className = 'card';
+  box.innerHTML = `<legend>Question</legend>
+    <label class="field">Type<select class="type"><option value="mc">Multiple choice</option><option value="tf">True or false</option><option value="sa">Short answer</option></select></label>
+    <label class="field">Question text<input type="text" class="text" required value="${esc(q.q)}"></label>
+    <div class="mc">${[0, 1, 2].map(i => `<label class="field">Option ${i + 1}<input type="text" class="opt" value="${q.type === 'mc' ? esc(q.options[i]) : ''}"></label>`).join('')}</div>
+    <label class="field answerBox">Correct answer<select class="answer"></select></label>
+    <button type="button" class="remove">Remove question</button>`;
+  const type = box.querySelector('.type'), answer = box.querySelector('.answer');
+  type.value = q.type;
+  const sync = () => {
+    const isMc = type.value === 'mc';
+    box.querySelector('.mc').hidden = !isMc;
+    box.querySelectorAll('.opt').forEach(o => o.required = isMc);
+    box.querySelector('.answerBox').hidden = type.value === 'sa';
+    answer.innerHTML = (isMc ? ['Option 1', 'Option 2', 'Option 3'] : ['True', 'False']).map((t, i) => `<option value="${i}">${t}</option>`).join('');
+  };
+  type.onchange = sync;
+  sync();
+  if (q.type !== 'sa') answer.value = q.answer;
+  box.querySelector('.remove').onclick = () => box.remove();
+  $('questions').append(box);
+}
+
+function wire(page, arg) {
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+  if (page === 'login') $('login').onsubmit = e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    db.user = { id: f.get('id'), role: f.get('role') };
+    save();
+    go(db.user.role === 'student' ? 's-home' : 't-home');
+  };
+  if (page === 's-intro') $('begin').onclick = () => {
+    db.drafts[arg] = { answers: {}, flags: [], now: 0, end: Date.now() + quiz(arg).minutes * 60000 };
+    save();
+    go('s-quiz/' + arg);
+  };
+  if (page === 's-quiz') {
+    const d = db.drafts[arg];
+    const saved = () => { $('status').textContent = save() ? '✓ Answer saved' : '✗ Could not save on this device'; };
+    // Redrawing replaces the controls, so put the keyboard focus back where it was
+    const redraw = selector => { render(); (document.querySelector(selector) || $('app')).focus(); };
+    document.querySelectorAll('input[name=o]').forEach(r => r.onchange = () => { d.answers[d.now] = +r.value; redraw(`input[name=o][value="${r.value}"]`); $('status').textContent = save() ? '✓ Answer saved' : '✗ Could not save on this device'; });
+    if ($('text')) $('text').oninput = e => {
+      d.answers[d.now] = e.target.value;
+      saved();
+      const count = Object.values(d.answers).filter(v => v !== '').length, total = quiz(arg).questions.length;
+      $('count').textContent = `Answered ${count} of ${total}`;
+      $('progress').style.width = 100 * count / total + '%';
+    };
+    $('flag').onclick = () => { d.flags = d.flags.includes(d.now) ? d.flags.filter(k => k !== d.now) : [...d.flags, d.now]; save(); redraw('#flag'); };
+    document.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { d.now = +b.dataset.n; save(); redraw(`.nums [data-n="${d.now}"]`); });
+    startTimer(arg);
+  }
+  if (page === 's-review') {
+    const d = db.drafts[arg];
+    document.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => { d.now = +b.dataset.jump; save(); go('s-quiz/' + arg); });
+    $('send').onclick = () => {
+      const missing = quiz(arg).questions.filter((_, k) => (d.answers[k] ?? '') === '').length;
+      ask(missing ? `${missing} question(s) are not answered. Submit anyway?` : 'Submit your answers? You cannot change them after this.', 'Submit', () => finish(arg));
+    };
+    startTimer(arg);
+  }
+  if (page === 't-home') document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => go('t-create/' + b.dataset.copy));
+  if (page === 't-create') {
+    (arg ? quiz(arg).questions : [undefined]).forEach(q => questionForm(q));
+    $('add').onclick = () => questionForm();
+    $('new').onsubmit = e => {
+      e.preventDefault();
+      const boxes = [...document.querySelectorAll('#questions fieldset')];
+      if (!boxes.length) return ask('Add at least one question before publishing.', 'OK', () => {});
+      const f = new FormData(e.target);
+      const questions = boxes.map(b => {
+        const type = b.querySelector('.type').value, q = b.querySelector('.text').value, answer = +b.querySelector('.answer').value;
+        if (type === 'sa') return sa('General', q, '');
+        if (type === 'tf') return tf('General', q, answer, '');
+        return mc('General', q, [...b.querySelectorAll('.opt')].map(o => o.value), answer, '');
+      });
+      ask(`Publish this quiz with ${questions.length} question(s)?`, 'Publish', () => {
+        db.quizzes.push({ id: 'q' + Date.now(), title: f.get('title'), course: f.get('course'), start: f.get('start'), minutes: +f.get('minutes'), tries: +f.get('tries'), questions });
+        save();
+        go('t-home');
+      });
+    };
+  }
+  if (page === 't-results') {
+    document.querySelectorAll('[data-mark]').forEach(b => b.onclick = () => { const [i, k, v] = b.dataset.mark.split(',').map(Number); db.attempts[i].marks[k] = v; save(); render(); });
+    document.querySelectorAll('[data-extra]').forEach(b => b.onclick = () => ask('Give this student a new attempt because of a technical problem?', 'Give attempt', () => { db.extra.push(b.dataset.extra); save(); render(); }));
+    if ($('csv')) $('csv').onclick = () => {
+      const lines = [...document.querySelectorAll('table tr')].map(tr => [...tr.cells].slice(0, 5).map(c => `"${c.textContent.replace(/"/g, '""')}"`).join(','));
+      $('csvText').value = lines.join('\r\n');
+      $('csvBox').hidden = false;
+      $('csvText').select();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+      a.download = 'marks.csv';
+      a.click();
+    };
+  }
+}
+
+function render() {
+  clearInterval(timer);
+  let [page, arg] = location.hash.replace('#/', '').split('/');
+  if (!screens[page]) page = 'login';
+  if (demo) db.user = page === 'login' ? null : { id: '202400000', role: page.startsWith('t-') ? 'teacher' : 'student' };
+  if (!db.user) page = 'login';
+  else if (page === 'login') page = db.user.role === 'student' ? 's-home' : 't-home';
+  if ((page === 's-quiz' || page === 's-review') && !db.drafts[arg]) page = 's-home';
+  document.documentElement.classList.toggle('big', db.big);
+  nav(page);
+  $('app').innerHTML = screens[page](arg);
+  wire(page, arg);
+  // Report screenshots only: ?demo=1&mark=<selector> outlines the element being discussed
+  const mark = demo && new URLSearchParams(location.search).get('mark');
+  if (mark) document.querySelectorAll(mark).forEach(el => el.classList.add('marked'));
+}
+
+// The skip link must not change the hash, which is used for the screens
+document.querySelector('.skip').onclick = e => { e.preventDefault(); $('app').focus(); };
+addEventListener('hashchange', () => { render(); $('app').focus({ preventScroll: true }); scrollTo(0, 0); });
+addEventListener('beforeunload', e => { if (location.hash.startsWith('#/s-quiz') && !demo) e.preventDefault(); });
+render();
+</script>
+</body>
+</html>
